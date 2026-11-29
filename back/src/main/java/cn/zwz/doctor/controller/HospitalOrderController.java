@@ -144,6 +144,13 @@ public class HospitalOrderController {
         if(ds == null) {
             return;
         }
+        // 号源上还挂着别的有效单时不能放号，否则会把别人刚预约的号放回池子
+        long activeOrders = iHospitalOrderService.count(new QueryWrapper<HospitalOrder>()
+                .eq("order_id", slotId)
+                .eq("status", 0));
+        if(activeOrders > 0) {
+            return;
+        }
         iDoctorSchedulingService.update(new UpdateWrapper<DoctorScheduling>()
                 .eq("id", slotId)
                 .eq("order_flag", 1)
@@ -284,8 +291,10 @@ public class HospitalOrderController {
             if(!iHospitalOrderService.removeById(id)) {
                 throw new ZwzException("挂号单删除失败");
             }
-            // 删除挂号单同样要释放号源
-            releaseSlot(ho.getOrderId());
+            // 只释放“仍有效”订单占用的号源；已取消单在取消时已经释放过，再释放会误伤别人的号
+            if(ho.getStatus() == 0) {
+                releaseSlot(ho.getOrderId());
+            }
         }
         return ResultUtil.success();
     }

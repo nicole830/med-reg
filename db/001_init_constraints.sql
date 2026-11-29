@@ -60,10 +60,43 @@ EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
 -- ---------------------------------------------------------------------------
--- 3. 自检：两条唯一索引都应出现在结果里
+-- 3. 挂号单“一个号源只能有一条有效单”约束
+--    不能直接加 UNIQUE(order_id)：取消后复约会保留旧单(status=1)，普通唯一索引
+--    会把正常复约挡掉。用生成列把已取消单置 NULL，只约束 status=0 的有效单。
+--    注意：order_id 是 varchar(255)，生成列必须同类型，写成 BIGINT 会导致
+--    字符串号源（如 T-SLOT-801）插入时报 Incorrect integer value。
+-- ---------------------------------------------------------------------------
+SET @col_exists := (
+    SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'a_hospital_order'
+      AND column_name = 'active_order_id'
+);
+SET @ddl := IF(@col_exists = 0,
+    'ALTER TABLE `a_hospital_order` ADD COLUMN `active_order_id` VARCHAR(255) GENERATED ALWAYS AS (IF(`status` = 0, `order_id`, NULL)) STORED',
+    'SELECT ''active_order_id 已存在，跳过'' AS msg');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @active_idx_exists := (
+    SELECT COUNT(*) FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'a_hospital_order'
+      AND index_name = 'uk_active_slot'
+);
+SET @ddl := IF(@active_idx_exists = 0,
+    'ALTER TABLE `a_hospital_order` ADD UNIQUE KEY `uk_active_slot` (`active_order_id`)',
+    'SELECT ''uk_active_slot 已存在，跳过'' AS msg');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+-- ---------------------------------------------------------------------------
+-- 4. 自检：三条约束都应出现在结果里
 -- ---------------------------------------------------------------------------
 SELECT table_name, index_name, GROUP_CONCAT(column_name ORDER BY seq_in_index) AS cols
 FROM information_schema.statistics
 WHERE table_schema = DATABASE()
-  AND index_name IN ('uk_doc_date_step_num', 'uk_pay_order')
+  AND index_name IN ('uk_doc_date_step_num', 'uk_pay_order', 'uk_active_slot')
 GROUP BY table_name, index_name;

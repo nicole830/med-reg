@@ -53,6 +53,18 @@ public class JwtRoleFilter extends BasicAuthenticationFilter {
         }
         TokenUser tokenUser = new Gson().fromJson(tokenInRedis, TokenUser.class);
         userName = tokenUser.getUsername();
+        if(ZwzNullUtils.isNull(userName)){
+            ResponseUtil.out(response, ResponseUtil.resultMap(RESPONSE_FAIL_FLAG,RESPONSE_NO_ROLE_CODE,"登录状态失效，需要重登！"));
+            return null;
+        }
+        // 校验账号是否仍存在且未被禁用：禁用/删除后即使 token 还在 Redis 里也不能继续访问
+        cn.zwz.data.entity.User dbUser = securityUtil.getUserByUsername(userName);
+        if(dbUser == null || dbUser.getStatus() == null || dbUser.getStatus() != 0) {
+            stringRedisTemplate.delete(ZwzLoginProperties.HTTP_TOKEN_PRE + header);
+            stringRedisTemplate.delete(ZwzLoginProperties.USER_TOKEN_PRE + userName);
+            ResponseUtil.out(response, ResponseUtil.resultMap(RESPONSE_FAIL_FLAG,RESPONSE_NO_ROLE_CODE,"账号已被禁用或不存在，请重新登录"));
+            return null;
+        }
         // 每次都从数据库重建 authorities（含角色），token 里的权限只作兜底：
         // 登录时 principal 没有填充角色，直接用 token 会导致 hasRole 永远不成立
         List<GrantedAuthority> permissionList = securityUtil.getCurrUserPerms(userName);
