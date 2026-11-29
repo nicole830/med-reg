@@ -66,6 +66,12 @@ public class AuthenticationSuccessHandler extends SavedRequestAwareAuthenticatio
         }
         String token = UUID.randomUUID().toString().replace(TOKEN_REPLACE_STR_FRONT, TOKEN_REPLACE_STR_BACK);
         String username = ((UserDetails)ac.getPrincipal()).getUsername();
+        // 登录成功要把失败计数和锁定标记清干净，否则历史错误会带到下一次登录
+        clearLoginFail(username);
+        String submittedAccount = request.getParameter(ZwzLoginProperties.LOGIN_ACCOUNT_PARAM);
+        if(!ZwzNullUtils.isNull(submittedAccount) && !Objects.equals(submittedAccount.trim(), username)){
+            clearLoginFail(submittedAccount.trim());
+        }
         TokenUser user = new TokenUser(username, permissionsList, saveLoginFlag);
         // 判断是否存储菜单权限
         if(!tokenProperties.getSaveRoleFlag()){
@@ -86,5 +92,13 @@ public class AuthenticationSuccessHandler extends SavedRequestAwareAuthenticatio
             redisTemplate.opsForValue().set(ZwzLoginProperties.HTTP_TOKEN_PRE + token, new Gson().toJson(user), tokenProperties.getUserTokenInvalidDays(), TimeUnit.MINUTES);
         }
         ResponseUtil.out(response, ResponseUtil.resultMap(RESPONSE_SUCCESS_FLAG,RESPONSE_SUCCESS_CODE,"登录成功", token));
+    }
+
+    private void clearLoginFail(String account) {
+        if(ZwzNullUtils.isNull(account)){
+            return;
+        }
+        redisTemplate.delete(ZwzLoginProperties.LOGIN_FAIL_TIMES_PRE + account);
+        redisTemplate.delete(ZwzLoginProperties.LOGIN_DISABLE_PRE + account);
     }
 }

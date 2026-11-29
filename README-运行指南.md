@@ -222,6 +222,7 @@ $env:JAVA_TOOL_OPTIONS="-Dfile.encoding=UTF-8"
 | 并发占号 | 号源 `order_flag` 条件更新 + 唯一索引 `uk_doc_date_step_num`，同一号源只会被卖一次 |
 | 放号防连点 | 同一医生 + 日期 + 时段 5 秒内只接受一次放号（Redis `SET NX EX`，key 前缀 `ZWZ_ADD_NUMBER_DEDUPE:`）；Redis 不可用时降级，由唯一索引兜底 |
 | 演示模块 | `/zwz/student`、`/zwz/teacher` 默认不注册；需要时启动加 `--zwz.demo.enabled=true` |
-| 限流 | 单 IP 与全局各 100 次/秒；验证码 `init` 另有 60 秒 20 次 IP 频控 |
+| 限流 | 单 IP 与全局各 100 次/秒，Redis Lua 原子计数，超限真正拦截；验证码 `init` 另有 60 秒 20 次 IP 频控 |
+| 登录失败锁定 | 同一用户名/手机号连续失败 10 次锁定 10 分钟（Redis 计数，用户名和手机号共用一把锁；成功登录清计数） |
 | 文件地址 | 上传返回相对路径 `/zwz/file/view/{id}`，`a_setting.FILE_VIEW` 为 `127.0.0.1:8082/zwz/file/view`（开发环境，生产换真实域名） |
-| 回归脚本 | `back/regression-test.ps1`，31 项断言覆盖 bug 报告全部编号 |
+| 回归脚本 | `back/regression-test.ps1`，33 项断言覆盖 bug 报告全部编号 |
