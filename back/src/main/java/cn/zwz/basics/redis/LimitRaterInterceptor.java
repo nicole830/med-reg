@@ -86,7 +86,9 @@ public class LimitRaterInterceptor extends HandlerInterceptorAdapter {
             Method method = ((HandlerMethod) handler).getMethod();
             RateLimiter rateLimiter = method.getAnnotation(RateLimiter.class);
             if (rateLimiter != null) {
-                boolean flag3 = redisRaterLimiter.getLimitFlag(method.getName(), rateLimiter.limit(), rateLimiter.timeout());
+                // 方法级限流必须带 IP，否则所有用户共用一个桶，一个人就能把别人刷掉
+                String methodKey = ip + ":method:" + method.getDeclaringClass().getSimpleName() + "." + method.getName();
+                boolean flag3 = redisRaterLimiter.getLimitFlag(methodKey, rateLimiter.limit(), rateLimiter.timeout());
                 if (!flag3) {
                     throw new ZwzException(method.getName() + "方法请求超限，请稍后再试");
                 }

@@ -1,14 +1,14 @@
 package cn.zwz.basics.redis;
 
-import cn.hutool.core.util.StrUtil;
 import cn.zwz.data.utils.ZwzNullUtils;
 import io.swagger.annotations.ApiParam;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
-import java.util.concurrent.TimeUnit;
+import java.util.Collections;
 
 /**
  * 限流算法
@@ -21,40 +21,31 @@ public class RedisRaterLimiter {
     @Autowired
     private StringRedisTemplate redisTemplate;
 
-    private static final String INIT_TIMES = "1";
+    private static final String LIMIT_PRE = "ZWZ_LIMIT:";
 
-    private static final String LIMIT_MAX_PRE = "ZWZ_LIMIT_MAX:";
-
-    private static final String LIMIT_NOW_PRE = "ZWZ_LIMIT_NOW:";
+    /**
+     * INCR + 首次设置过期时间必须是原子的，否则并发下会漏计数或把 TTL 冲掉。
+     * 返回 1 = 放行，0 = 超限。
+     */
+    private static final DefaultRedisScript<Long> LIMIT_SCRIPT = new DefaultRedisScript<>(
+            "local c = redis.call('INCR', KEYS[1]); " +
+            "if c == 1 then redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[2])); end; " +
+            "if c > tonumber(ARGV[1]) then return 0 else return 1 end;",
+            Long.class);
 
     public boolean getLimitFlag(@ApiParam(name = "IP地址等唯一标识") String point, @ApiParam(name = "限流次数") Integer limit, @ApiParam(name = "限流单位时间") Long timeout) {
-        if(limit < 1 ||timeout < 1){
+        if (ZwzNullUtils.isNull(point) || limit == null || timeout == null || limit < 1 || timeout < 1) {
             return true;
         }
-        String maxCountKey = LIMIT_MAX_PRE + point;
-        String currCountKey = LIMIT_NOW_PRE + point;
         try {
-            // 限流次数
-            String maxCount = redisTemplate.opsForValue().get(maxCountKey);
-            // 当前消耗次数
-            String currCount = redisTemplate.opsForValue().get(currCountKey);
-            if(ZwzNullUtils.isNull(maxCount)){
-                // 重置次数
-                redisTemplate.opsForValue().set(currCountKey, INIT_TIMES, timeout, TimeUnit.MILLISECONDS);
-                // 放入限制次数
-                redisTemplate.opsForValue().set(maxCountKey, limit + "", timeout, TimeUnit.MILLISECONDS);
-                return true;
-            } else if (!ZwzNullUtils.isNull(maxCount) && !ZwzNullUtils.isNull(currCount)){
-                if(Integer.valueOf(currCount) < Integer.valueOf(maxCount)){
-                    redisTemplate.opsForValue().set(currCountKey, (Integer.valueOf(currCount) + 1) + "", timeout, TimeUnit.MILLISECONDS);
-                    return true;
-                }
-            }
-            return true;
+            Long flag = redisTemplate.execute(LIMIT_SCRIPT,
+                    Collections.singletonList(LIMIT_PRE + point),
+                    String.valueOf(limit), String.valueOf(timeout));
+            return flag != null && flag == 1L;
         } catch (Exception e) {
-            log.warn("限流异常" + e);
+            // 限流是防护性能力，Redis 故障时降级放行，避免整个挂号系统被一并拖垮
+            log.warn("限流执行异常，本次降级放行：{}", e.getMessage());
+            return true;
         }
-        return false;
     }
 }
-

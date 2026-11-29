@@ -56,4 +56,13 @@ public class ZwzLoginProperties {
     public static final String HTTP_TOKEN_PRE = "ZWZ_TOKEN_PRE:";
 
     public static final String USER_TOKEN_PRE = "ZWZ_USER_TOKEN:";
+
+    /** 登录表单里的账号参数名，失败计数和成功清理必须用同一个名字 */
+    public static final String LOGIN_ACCOUNT_PARAM = "username";
+
+    /** 登录失败次数 key 前缀 */
+    public static final String LOGIN_FAIL_TIMES_PRE = "LOGIN_FAIL_TIMES_PRE:";
+
+    /** 账号锁定标记 key 前缀 */
+    public static final String LOGIN_DISABLE_PRE = "userLoginDisableFlag:";
 }
