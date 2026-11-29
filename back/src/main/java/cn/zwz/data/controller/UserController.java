@@ -5,6 +5,7 @@ import cn.zwz.basics.redis.RedisTemplateHelper;
 import cn.zwz.basics.utils.*;
 import cn.zwz.basics.security.SecurityUserDetails;
 import cn.zwz.basics.parameter.CommonConstant;
+import cn.zwz.basics.parameter.ZwzLoginProperties;
 import cn.zwz.basics.log.LogType;
 import cn.zwz.basics.exception.ZwzException;
 import cn.zwz.basics.baseVo.PageVo;
@@ -89,6 +90,21 @@ public class UserController {
 
     private static final String REDIS_PRE_4 = "user::";
 
+    /**
+     * 作废某个用户的登录态：删掉 token 反查 key 和用户名 → token key。
+     * 改密、重置密码、禁用、删除用户时必须调用，否则旧 token 会一直有效到过期。
+     */
+    private void invalidateUserToken(User user){
+        if(user == null || ZwzNullUtils.isNull(user.getUsername())) {
+            return;
+        }
+        String token = redisTemplate.opsForValue().get(ZwzLoginProperties.USER_TOKEN_PRE + user.getUsername());
+        if(!ZwzNullUtils.isNull(token)) {
+            redisTemplate.delete(ZwzLoginProperties.HTTP_TOKEN_PRE + token);
+        }
+        redisTemplate.delete(ZwzLoginProperties.USER_TOKEN_PRE + user.getUsername());
+    }
+
     @SystemLog(about = "获取当前登录用户", type = LogType.DATA_CENTER,doType = "USER-02")
     @RequestMapping(value = "/info", method = RequestMethod.GET)
     @ApiOperation(value = "获取当前登录用户")
@@ -102,6 +118,8 @@ public class UserController {
     @RequestMapping(value = "/regist", method = RequestMethod.POST)
     @ApiOperation(value = "注册用户")
     public Result<Object> regist(@Valid User u){
+        // 注册永远走新增：忽略客户端传入的 id，避免带 id 注册时被 saveOrUpdate 当成“改资料”覆盖已有账号
+        u.setId(null);
         u.setEmail(u.getMobile() + "@qq.com");
         QueryWrapper<User> userQw = new QueryWrapper<>();
         userQw.and(wrapper -> wrapper.eq("username", u.getUsername()).or().eq("mobile",u.getMobile()));
@@ -109,8 +127,10 @@ public class UserController {
             return ResultUtil.error("登陆账号/手机号重复");
         }
         String encryptPass = new BCryptPasswordEncoder().encode(u.getPassword());
-        u.setPassword(encryptPass).setType(0);
-        iUserService.saveOrUpdate(u);
+        u.setPassword(encryptPass).setType(0).setStatus(CommonConstant.USER_STATUS_NORMAL);
+        if(!iUserService.save(u)) {
+            return ResultUtil.error("注册失败，请稍后重试");
+        }
         QueryWrapper<Role> roleQw = new QueryWrapper<>();
         roleQw.eq("default_role",true);
         List<Role> roleList = iRoleService.list(roleQw);
@@ -152,6 +172,7 @@ public class UserController {
             }
             userForReset.setPassword(new BCryptPasswordEncoder().encode("123456"));
             iUserService.saveOrUpdate(userForReset);
+            invalidateUserToken(userForReset);
             redisTemplate.delete(REDIS_PRE_4 + userForReset.getUsername());
             securityUtil.evictUserCache(userForReset.getUsername());
         }
@@ -189,6 +210,8 @@ public class UserController {
         dbUser.setPassword(newEncryptPass);
         dbUser.setPassStrength(passStrength);
         iUserService.saveOrUpdate(dbUser);
+        // 改密后旧 token 立即失效，避免改密前被盗的 token 继续可用
+        invalidateUserToken(dbUser);
         redisTemplate.delete(REDIS_PRE_4 + dbUser.getUsername());
         securityUtil.evictUserCache(dbUser.getUsername());
         return ResultUtil.success();
@@ -296,6 +319,10 @@ public class UserController {
         }
         // 吃哦就花
         iUserService.saveOrUpdate(u);
+        // 管理员改状态（如禁用）时同样要作废旧 token
+        if(u.getStatus() != null && !Objects.equals(customaryUser.getStatus(), u.getStatus())) {
+            invalidateUserToken(u);
+        }
         QueryWrapper<UserRole> userRoleQw = new QueryWrapper<>();
         userRoleQw.eq("user_id",u.getId());
         iUserRoleService.remove(userRoleQw);
@@ -355,6 +382,7 @@ public class UserController {
         }
         user.setStatus(CommonConstant.USER_STATUS_LOCK);
         iUserService.saveOrUpdate(user);
+        invalidateUserToken(user);
         redisTemplate.delete("user::"+user.getUsername());
         securityUtil.evictUserCache(user.getUsername());
         return ResultUtil.success();
@@ -381,6 +409,7 @@ public class UserController {
     public Result<Object> delByIds(@RequestParam String[] ids) {
         for(String id:ids){
             User u = iUserService.getById(id);
+            invalidateUserToken(u);
             redisTemplate.delete("user::" + u.getUsername());
             redisTemplate.delete("userRole::" + u.getId());
             redisTemplate.delete("userRole::depIds:" + u.getId());

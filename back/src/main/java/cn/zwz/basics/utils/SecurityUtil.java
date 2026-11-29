@@ -92,6 +92,13 @@ public class SecurityUtil {
         return user;
     }
 
+    /**
+     * 按用户名查用户（走权限缓存），供 JwtRoleFilter 校验账号是否被禁用/删除
+     */
+    public User getUserByUsername(String username){
+        return selectByUserName(username);
+    }
+
     private User loadUserFromDb(String title) {
         QueryWrapper<User> userQw = new QueryWrapper<>();
         userQw.eq("username",title);
