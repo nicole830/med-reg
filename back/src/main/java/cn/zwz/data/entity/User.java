@@ -89,6 +89,14 @@ public class User extends ZwzBaseEntity {
     @ApiModelProperty(value = "启用状态")
     private Integer status = CommonConstant.USER_STATUS_NORMAL;
 
+    /**
+     * token 版本号：改密、重置密码、禁用、删除时 +1。
+     * 旧 token 里的 ver 与库中不一致即被判定失效，实现"签发后仍可即时收回"。
+     * 落库而非只放 Redis：Redis 清空会让版本回 0，旧 token 会复活。
+     */
+    @ApiModelProperty(value = "token版本号")
+    private Integer tokenVersion = 0;
+
     @ApiModelProperty(value = "头像")
     private String avatar = CommonConstant.USER_DEFAULT_AVATAR;
 

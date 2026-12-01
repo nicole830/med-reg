@@ -70,7 +70,41 @@ public class HospitalOrderController {
         }
         return new ResultUtil<IPage<HospitalOrder>>().setData(iHospitalOrderService.page(PageUtil.initMpPage(page),qw));
     }
-    @RequestMapping(value = "/payMoney", method = RequestMethod.POST)
+
+    @RequestMapping(value = "/getOrderPage", method = RequestMethod.GET)
+    @ApiOperation(value = "查询全部挂号记录（仅管理员）")
+    public Result<IPage<HospitalOrder>> getOrderPage(@ModelAttribute PageVo page,
+                                                     @RequestParam(required = false) String dateTime,
+                                                     @RequestParam(required = false) String doctorName,
+                                                     @RequestParam(required = false) String userName,
+                                                     @RequestParam(required = false) Integer status,
+                                                     @RequestParam(required = false) Integer moneyFlag){
+        User currUser = securityUtil.getCurrUser();
+        boolean isAdmin = currUser.getRoles() != null
+                && currUser.getRoles().stream().anyMatch(r -> Objects.equals("ROLE_ADMIN", r.getName()));
+        if(!isAdmin) {
+            return ResultUtil.<IPage<HospitalOrder>>error("仅管理员可查看全部挂号记录");
+        }
+        QueryWrapper<HospitalOrder> qw = new QueryWrapper<>();
+        if(!ZwzNullUtils.isNull(dateTime)) {
+            qw.eq("date_time",dateTime);
+        }
+        if(!ZwzNullUtils.isNull(doctorName)) {
+            qw.like("doctor_name",doctorName);
+        }
+        if(!ZwzNullUtils.isNull(userName)) {
+            qw.like("user_name",userName);
+        }
+        if(status != null) {
+            qw.eq("status",status);
+        }
+        if(moneyFlag != null) {
+            qw.eq("money_flag",moneyFlag);
+        }
+        qw.orderByDesc("create_time");
+        return new ResultUtil<IPage<HospitalOrder>>().setData(iHospitalOrderService.page(PageUtil.initMpPage(page),qw));
+    }
+
     @ApiOperation(value = "挂号付款")
     public Result<Object> payMoney(@RequestParam String orderId){
         User currUser = securityUtil.getCurrUser();

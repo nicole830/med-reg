@@ -114,6 +114,9 @@ public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
     @Autowired
     private SecurityUtil securityUtil;
 
+    @Autowired
+    private cn.zwz.basics.security.jwt.JwtUtil jwtUtil;
+
     @Override
     protected void configure(AuthenticationManagerBuilder authenticationManagerBuilder) throws Exception {
         authenticationManagerBuilder.userDetailsService(userDetailsService).passwordEncoder(new BCryptPasswordEncoder());
@@ -171,6 +174,6 @@ public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
                 //UsernamePasswordAuthenticationFilter 是 Spring Security 内置的一个非常核心的过滤器。它的主要职责是处理表单登录（即拦截默认的 /login 请求，提取用户输入的用户名和密码，并交给系统进行认证）。
                 .addFilterBefore(imageValidateFilter, UsernamePasswordAuthenticationFilter.class)
                 // JWT认证过滤
-                .addFilter(new JwtRoleFilter(authenticationManager(), zwzLoginProperties, stringRedisTemplate, securityUtil));
+                .addFilter(new JwtRoleFilter(authenticationManager(), zwzLoginProperties, stringRedisTemplate, securityUtil, jwtUtil));
     }
 }

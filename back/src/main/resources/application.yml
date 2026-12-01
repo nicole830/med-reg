@@ -52,6 +52,7 @@ intercept:
 release:
   authentication:
     - /zwz/actuator/**
+    - /zwz/token/**
     - /zwz/dictData/getByType/**
     - /zwz/file/view/**
     - /zwz/ws/**
@@ -84,3 +85,19 @@ logging:
     rollingpolicy:
       max-history: 2000
       max-file-size: 5MB
+
+# JWT 配置：密钥必须 >=32 字节，生产用环境变量 JWT_SECRET 覆盖，切勿提交真实密钥
+jwt:
+  secret: ${JWT_SECRET:zwz-med-reg-dev-only-secret-key-0123456789}
+  # access 15 分钟：泄露窗口小，靠 refresh 维持会话，用户无感
+  # 注意：勾"自动登录"也只影响 refresh，不再延长 access（否则等于发 7 天不可撤销 JWT）
+  access-ttl-minutes: 15
+  # 历史配置，已不再控制 access 有效期，仅保留兼容（access 恒走 access-ttl-minutes）
+  save-login-ttl-days: 7
+  # refresh 有效期：普通 24 小时，勾选自动登录 7 天
+  refresh-ttl-hours: 24
+  save-login-refresh-ttl-days: 7
+  # 生产走 https 时置 true，cookie 只经 https 传输；浏览器端 SameSite=Lax
+  cookie-secure: false
+  # refresh 走 cookie 时校验来源，防 CSRF
+  allowed-origins: http://localhost:8080,http://127.0.0.1:8080,http://localhost:8082,http://127.0.0.1:8082

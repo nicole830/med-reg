@@ -107,6 +107,7 @@ import lockScreen from "./main-components/lockscreen/lockscreen.vue";
 import circleLoading from "@/views/template/circle-loading.vue";
 import Cookies from "js-cookie";
 import util from "@/libs/util.js";
+import { logout } from "@/libs/auth";
 export default {
     components: {
         shrinkableMenu,
@@ -216,9 +217,10 @@ export default {
                 this.$store.commit("setLoading", true);
                 this.$store.commit("logout", this);
                 this.$store.commit("clearOpenedSubmenu");
-                this.setStore("accessToken", "");
-                // 强制刷新页面 重新加载router
-                location.reload();
+                // 通知服务端作废 refresh，再刷新页面，避免"本地登出但凭证仍可用"
+                logout().then(() => {
+                    location.reload();
+                });
             }
         },
         checkTag(name) {

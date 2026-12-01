@@ -1,8 +1,7 @@
 import axios from 'axios';
-import { getStore, removeStore } from './storage';
 import { router } from '../router/index';
 import { Message } from 'view-design';
-import Cookies from 'js-cookie';
+import { getAuthHeaders, refreshAccessToken, clearLoginState } from './auth';
 let base = '/zwz';
 
 /**
@@ -27,6 +26,16 @@ const showErrorMessage = (message, fallback) => {
     Message.error(message || fallback || '未知错误');
 };
 
+/**
+ * 这些接口自己就会返回 401（凭证过期/错误），不能再触发刷新，否则死循环
+ */
+const skipRefresh = (url) => {
+    if (!url) {
+        return false;
+    }
+    return url.indexOf('/zwz/login') > -1 || url.indexOf('/zwz/token/') > -1;
+};
+
 axios.defaults.timeout = 15000;
 axios.interceptors.request.use(config => {
     return config;
@@ -35,7 +44,7 @@ axios.interceptors.request.use(config => {
     return Promise.resolve(err);
 });
 
-axios.interceptors.response.use(response => {
+axios.interceptors.response.use(async (response) => {
     const data = response.data;
 
     // 文件流等非标准响应直接返回
@@ -43,18 +52,26 @@ axios.interceptors.response.use(response => {
         return data;
     }
 
-    switch (data.code) {
-        case 401:
-            // 清干净本地登录态：Cookie 存“已登录”标记，localStorage 存 Token 与用户信息
-            Cookies.remove('userInfo');
-            removeStore('accessToken');
-            removeStore('roles');
-            removeStore('userInfo');
-            if (router.history.current.name != "login") {
-                showErrorMessage(data.message, "未知错误，请重新登录");
-                router.push('/login');
+    if (data.code === 401) {
+        const config = response.config || {};
+        // 第一次 401：先静默刷新，成功就重放一次原请求（只重放一次，避免无限循环）
+        if (!skipRefresh(config.url) && !config.__isRetryRequest) {
+            const refreshed = await refreshAccessToken();
+            if (refreshed) {
+                config.__isRetryRequest = true;
+                config.headers = Object.assign({}, config.headers, getAuthHeaders());
+                return axios(config);
             }
-            break;
+        }
+        clearLoginState();
+        if (router.history.current.name != "login") {
+            showErrorMessage(data.message, "未知错误，请重新登录");
+            router.push('/login');
+        }
+        return data;
+    }
+
+    switch (data.code) {
         case 403:
             showErrorMessage(data.message, "未知错误");
             break;
@@ -72,54 +89,40 @@ axios.interceptors.response.use(response => {
 });
 
 export const getRequest = (url, params) => {
-    let accessToken = getStore('accessToken');
     return axios({
         method: 'get',
         url: `${base}${url}`,
         params: params,
-        headers: {
-            'accessToken': accessToken
-        }
+        headers: getAuthHeaders()
     });
 };
 
 export const postRequest = (url, params) => {
-    let accessToken = getStore("accessToken");
     return axios({
         method: 'post',
         url: `${base}${url}`,
         data: params,
         transformRequest: [toUrlEncoded],
-        headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'accessToken': accessToken
-        }
+        headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, getAuthHeaders())
     });
 };
 
 export const putRequest = (url, params) => {
-    let accessToken = getStore("accessToken");
     return axios({
         method: 'put',
         url: `${base}${url}`,
         data: params,
         transformRequest: [toUrlEncoded],
-        headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'accessToken': accessToken
-        }
+        headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, getAuthHeaders())
     });
 };
 
 export const postBodyRequest = (url, params) => {
-    let accessToken = getStore('accessToken');
     return axios({
         method: 'post',
         url: `${base}${url}`,
         data: params,
-        headers: {
-            'accessToken': accessToken
-        }
+        headers: getAuthHeaders()
     });
 };
 

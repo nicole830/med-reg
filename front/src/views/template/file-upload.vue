@@ -15,6 +15,7 @@
 import {
     uploadFile
 } from "@/api/index";
+import { ensureTokenFresh, getAuthHeaders } from "@/libs/auth";
 export default {
     name: "fileUpload",
     props: {
@@ -68,9 +69,7 @@ export default {
     },
     methods: {
         init() {
-            this.accessToken = {
-                accessToken: this.getStore("accessToken")
-            };
+            this.accessToken = getAuthHeaders();
         },
         download() {
             if (!this.currentValue.url) {
@@ -105,8 +104,10 @@ export default {
                     "M."
             });
         },
-        beforeUpload() {
+        async beforeUpload() {
             this.loading = true;
+            await ensureTokenFresh();
+            this.accessToken = getAuthHeaders();
             return true;
         },
         handleSuccess(res, file) {

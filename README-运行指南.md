@@ -25,7 +25,8 @@ med-reg/
 | 后端 | Spring Boot 2.7.18 + MyBatis-Plus 3.5.2 | 端口 **8081**，接口前缀 `/zwz` |
 | 前端 | Vue 2.6.14 + View UI 4.7.0 | dev 端口 **8080**，被占用时自动顺延 |
 | 数据库 | MySQL 8.0（库名 `order`） | 默认 `127.0.0.1:3306` |
-| 缓存 | Redis（db 1） | 默认 `127.0.0.1:6379`，存验证码与登录 token；2026-11-27 起改用 db1，与其它项目隔离 |
+| 缓存 | Redis（db 1） | 默认 `127.0.0.1:6379`，存验证码、refresh（`ZWZ_REFRESH:*`）、用户与权限缓存（5 分钟）；2026-11-27 起改用 db1，与其它项目隔离 |
+| 鉴权 | Spring Security + JWT（jjwt 0.11.5） | access 15 分钟无状态验签，refresh 可撤销，详见第 10 节 |
 
 ## 3. 环境要求
 
@@ -224,5 +225,20 @@ $env:JAVA_TOOL_OPTIONS="-Dfile.encoding=UTF-8"
 | 演示模块 | `/zwz/student`、`/zwz/teacher` 默认不注册；需要时启动加 `--zwz.demo.enabled=true` |
 | 限流 | 单 IP 与全局各 100 次/秒，Redis Lua 原子计数，超限真正拦截；验证码 `init` 另有 60 秒 20 次 IP 频控 |
 | 登录失败锁定 | 同一用户名/手机号连续失败 10 次锁定 10 分钟（Redis 计数，用户名和手机号共用一把锁；成功登录清计数） |
+| 登录态 | access 为 HS256 JWT（15 分钟），refresh 写 httpOnly Cookie 并存 Redis（可撤销、可轮换）；改密/禁用通过 `token_version+1` 立即失效；升级后旧 UUID token 全部失效，需重新登录（详见第 10 节） |
 | 文件地址 | 上传返回相对路径 `/zwz/file/view/{id}`，`a_setting.FILE_VIEW` 为 `127.0.0.1:8082/zwz/file/view`（开发环境，生产换真实域名） |
 | 回归脚本 | `back/regression-test.ps1`，33 项断言覆盖 bug 报告全部编号 |
+
+## 10. 鉴权：JWT 双 token（2026-12 改造）
+
+| 项 | 说明 |
+| --- | --- |
+| access | JWT（HS256），claims 只有 `sub`（用户名）、`ver`（token 版本号）、`jti`、`iat`、`exp`；**不放角色/菜单**，权限每次请求从缓存重建，保证改角色即时生效 |
+| refresh | 128 bit 随机不透明串，存 Redis `ZWZ_REFRESH:*`；登录时写入 **httpOnly + SameSite=Lax Cookie**，浏览器脚本读不到 |
+| 有效期 | access **恒 15 分钟**（`jwt.access-ttl-minutes`）；refresh 24 小时，勾选"自动登录"延长到 7 天——**只延长 refresh，不延长 access**（否则勾一下就变成 7 天不可撤销的 JWT，refresh 机制失去意义） |
+| 刷新与轮换 | `POST /zwz/token/refresh`，每次刷新都换新 refresh（旧的立即作废），并保留 **10 秒宽限** `ZWZ_REFRESH_GRACE:*`，避免多标签页并发刷新互相踢下线 |
+| 登出 | `POST /zwz/token/logout`，删 refresh 并清 Cookie；access 在剩余 exp 内仍有效（口径见改造方案第 3.3 节） |
+| 即时失效 | 改密 / 重置密码 / 禁用 / 删除 → `a_user.token_version + 1`（`db/002_token_version.sql`），旧 access 立即 401；同时删 refresh 并**事务提交后**失效用户缓存（延迟 1 秒补删） |
+| 密钥 | `jwt.secret` 走环境变量 `JWT_SECRET`，长度必须 ≥32 字节，禁止提交真实密钥；生产建议 RS256 |
+| 迁移 | 旧 UUID token 一律失效（不是 JWT），升级后需重新登录一次 |
+| 配套脚本 | `back/jwt-smoke.ps1`（签发/验签/篡改/旧 token）、`back/jwt-version-test.ps1`（版本号失效）、`back/jwt-refresh-test.ps1`（刷新/轮换/宽限/登出，10 项） |

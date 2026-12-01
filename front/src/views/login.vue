@@ -88,6 +88,7 @@ import {
 } from "@/api/index";
 import Cookies from "js-cookie";
 import util from "@/libs/util.js";
+import { saveLoginResult } from "@/libs/auth";
 export default {
     components: {
     },
@@ -150,8 +151,8 @@ export default {
             }
         },
         afterLogin(res) {
-            let accessToken = res.result;
-            this.setStore("accessToken", accessToken);
+            // 新接口返回 { accessToken, refreshToken, expiresIn }；refresh 已由服务端写入 httpOnly cookie
+            saveLoginResult(res.result);
             userInfo().then((res) => {
                 if (res.success) {
                     delete res.result.permissions;
