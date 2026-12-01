@@ -1,19 +1,19 @@
-# 一键重建 order 库测试数据
+# 一键重建 med_reg 库测试数据
 #
 # 用法（在任意目录执行）：
 #   pwsh -File .\reset-data.ps1                  # 号源滚动到“今天”起 14 天
 #   pwsh -File .\reset-data.ps1 -Start 2026-12-08 # 指定基准日
 #
 # 说明：
-#   1. 生成 db\003_reset_business_data.sql（幂等，可重复执行）
-#   2. 导入 order 库（整体包在一个事务里，导入失败自动回滚，不会留下半套数据）
+#   1. 在临时目录生成业务数据 SQL（幂等，可重复执行，仓库里不落文件）
+#   2. 导入 med_reg 库（整体包在一个事务里，导入失败自动回滚，不会留下半套数据）
 #   3. 脚本不动 a_permission / a_role / a_permission / a_dict / a_setting，登录菜单不受影响
 
 param(
     [string]$Start = 'today',
     [string]$DbHost = '127.0.0.1',
     [int]$Port = 3306,
-    [string]$Db = 'order',
+    [string]$Db = 'med_reg',
     [string]$DbUser = 'root',
     [string]$DbPassword = '1234567890',
     [string]$MysqlPath = ''
@@ -23,7 +23,7 @@ $ErrorActionPreference = 'Stop'
 
 $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dbDir = Split-Path -Parent $toolsDir
-$sqlOut = Join-Path $dbDir '003_reset_business_data.sql'
+$sqlOut = Join-Path ([System.IO.Path]::GetTempPath()) 'med_reg_reset_business_data.sql'
 
 if (-not $MysqlPath) {
     $MysqlPath = 'C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe'

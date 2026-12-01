@@ -18,7 +18,7 @@ function Login($u, $p) {
     $j = (Req 'POST' '/zwz/login' $null "username=$u&password=$p&captchaId=$ci&code=$code&saveLogin=true").Body | ConvertFrom-Json
     return [pscustomobject]@{ Ok = $j.success; Token = $j.result }
 }
-function SqlRun($q) { & $mysql -uroot -p1234567890 -D order -e $q 2>$null | Out-Null }
+function SqlRun($q) { & $mysql -uroot -p1234567890 -D med_reg -e $q 2>$null | Out-Null }
 function Evict($u) { docker exec $redisC redis-cli -n 1 DEL "user::detail:$u" 2>$null | Out-Null }
 
 $tok = (Login 'user1' '123456').Token
@@ -42,5 +42,5 @@ $again = Login 'user1' '123456'
 Write-Output "C) 还原后重新登录 -> ok=$($again.Ok)"
 $check = Req 'GET' '/zwz/user/info' $again.Token $null
 Write-Output "D) 新 token 访问 -> success=$((($check.Body | ConvertFrom-Json).success))"
-$tv = (& $mysql -uroot -p1234567890 -D order -N -e "SELECT token_version FROM a_user WHERE username='user1';" 2>$null) -join ''
+$tv = (& $mysql -uroot -p1234567890 -D med_reg -N -e "SELECT token_version FROM a_user WHERE username='user1';" 2>$null) -join ''
 Write-Output "E) 还原后 user1.token_version = $tv"

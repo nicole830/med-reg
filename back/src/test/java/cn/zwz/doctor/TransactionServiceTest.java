@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 挂号/付款/取消/放号 下沉到 Service 层后的事务与回滚集成测试。
- * 跑在独立的 order_test 库上，不碰真实 order 库数据。
+ * 跑在独立的 med_reg_test 库上，不碰真实 med_reg 库数据。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("test")

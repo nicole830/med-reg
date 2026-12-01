@@ -37,7 +37,6 @@ public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
             "/zwz/myUser/**",
             "/zwz/log/**",
             "/zwz/redis/**",
-            "/zwz/code/**",
             "/zwz/dict/**",
             "/zwz/setting/**",
             "/zwz/upload/**",

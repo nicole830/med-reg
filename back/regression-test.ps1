@@ -7,7 +7,7 @@ $D0 = (Get-Date).ToString('yyyy-MM-dd')
 $docId = '1474207434229813248'
 $docName = '王海花'
 
-function SQL($q) { (& $mysql -uroot -p1234567890 -D order -e $q 2>$null) | Out-String }
+function SQL($q) { (& $mysql -uroot -p1234567890 -D med_reg -e $q 2>$null) | Out-String }
 
 # Redis 容器名不固定（redis / redis-hospital 等），自动探测；也可用 ZWZ_REDIS_CONTAINER 指定
 $redisC = if ($env:ZWZ_REDIS_CONTAINER) { $env:ZWZ_REDIS_CONTAINER } else {

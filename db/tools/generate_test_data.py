@@ -2,15 +2,15 @@
 """
 医院门诊预约挂号系统 · 测试数据集生成器
 
-用法：
+用法（输出到临时目录即可，仓库里只保留 db/med_reg.sql 一个 SQL）：
     # 默认以 2026-12-01 为基准
-    python generate_test_data.py --hashes password_hashes.txt --out ../003_reset_business_data.sql
+    python generate_test_data.py --hashes password_hashes.txt --out %TEMP%\reset_business_data.sql
 
     # 把号源滚动到新的 14 天（最常用）
-    python generate_test_data.py --hashes password_hashes.txt --start 2026-12-08 --out ../003_reset_business_data.sql
+    python generate_test_data.py --hashes password_hashes.txt --start 2026-12-08 --out %TEMP%\reset_business_data.sql
 
     # 不传 --start 时默认取 2026-12-01；传 today 等价于当天
-    python generate_test_data.py --hashes password_hashes.txt --start today --out ../003_reset_business_data.sql
+    python generate_test_data.py --hashes password_hashes.txt --start today --out %TEMP%\reset_business_data.sql
 
 设计原则：
 1. 只重建业务数据；角色 / 权限 / 菜单 / 数据字典 / 系统配置保留，保证 admin 能正常登录。
@@ -489,7 +489,7 @@ def main():
     out.append("--")
     out.append("-- 保留不动：a_permission / a_role / a_role_permission / a_dict / a_dict_data / a_setting")
     out.append("-- 全量重建：科室、临床科室、医生、排班号源、挂号单、支付流水、留言板、新闻、用户")
-    out.append("-- 清空重置：日志、文件记录、演示用学生/教师表、部门负责人表")
+    out.append("-- 清空重置：日志、文件记录、部门负责人表")
     out.append("--")
     out.append("-- 测试账号：patient 系列统一密码 123456，admin 密码保持 123456 不变")
     out.append("-- ===========================================================================")
@@ -500,7 +500,7 @@ def main():
     out.append("")
     for table in ("a_payment_record", "a_hospital_order", "a_doctor_scheduling", "a_doctor",
                   "a_hospital_subject", "a_message_board", "a_hospital_news", "a_file",
-                  "a_log", "a_student", "a_teacher", "a_user_role", "a_user", "a_department",
+                  "a_log", "a_user_role", "a_user", "a_department",
                   "a_department_header"):
         out.append(f"DELETE FROM `{table}`;")
     out.append("")
