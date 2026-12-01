@@ -31,7 +31,11 @@ function Login($u, $p) {
     $r = Req 'POST' '/zwz/login' $null "username=$u&password=$p&captchaId=$ci&code=$code&saveLogin=true"
     $j = $null
     try { $j = $r.Body | ConvertFrom-Json } catch {}
-    if ($j -and $j.success -eq $true) { return [pscustomobject]@{ Ok = $true; Token = $j.result; Msg = $j.message } }
+    if ($j -and $j.success -eq $true) {
+        $tk = if ($j.result -is [string]) { $j.result } else { $j.result.accessToken }
+        $rf = if ($j.result -is [string]) { $null } else { $j.result.refreshToken }
+        return [pscustomobject]@{ Ok = $true; Token = $tk; Refresh = $rf; Msg = $j.message }
+    }
     return [pscustomobject]@{ Ok = $false; Token = $null; Msg = $(if ($j) { $j.message } else { $r.Body }) }
 }
 

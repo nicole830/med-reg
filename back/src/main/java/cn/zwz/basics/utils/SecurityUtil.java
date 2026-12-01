@@ -2,6 +2,7 @@ package cn.zwz.basics.utils;
 
 import cn.zwz.basics.exception.ZwzException;
 import cn.zwz.basics.baseVo.TokenUser;
+import cn.zwz.basics.security.jwt.JwtUtil;
 import cn.zwz.basics.parameter.ZwzLoginProperties;
 import cn.zwz.data.entity.*;
 import cn.zwz.data.service.IPermissionService;
@@ -41,12 +42,17 @@ public class SecurityUtil {
     private static final String USER_CACHE_PRE = "user::detail:";
 
     /**
-     * 权限缓存 30 分钟；角色/用户变更会主动失效，正常请求直接命中 Redis
+     * 权限缓存 5 分钟；角色/用户变更会主动失效。
+     * 从 30 分钟收紧到 5 分钟，是为"禁用/改密立即生效"再加一道兜底：
+     * 万一主动失效因并发回填而失效，最长也只有 5 分钟窗口。
      */
-    private static final long USER_CACHE_MINUTES = 30L;
+    private static final long USER_CACHE_MINUTES = 5L;
 
     @Autowired
     private ZwzLoginProperties tokenProperties;
+
+    @Autowired
+    private JwtUtil jwtUtil;
 
     @Autowired
     private StringRedisTemplate redisTemplate;
@@ -173,20 +179,12 @@ public class SecurityUtil {
             saved = true;
         }
         User selectUser = selectByUserName(username);
-        // 菜单和角色的数组
-        List<String> permissionTitleList = new ArrayList<>();
-        if(tokenProperties.getSaveRoleFlag()){
-            for(PermissionDTO p : selectUser.getPermissions()){
-                if(!ZwzNullUtils.isNull(p.getTitle()) && !ZwzNullUtils.isNull(p.getPath())) {
-                    permissionTitleList.add(p.getTitle());
-                }
-            }
-            for(RoleDTO r : selectUser.getRoles()){
-                permissionTitleList.add(r.getName());
-            }
+        if(selectUser == null){
+            throw new ZwzException("账号不存在");
         }
-        String ansUserToken = UUID.randomUUID().toString().replace(TOKEN_REPLACE_FRONT_STR, TOKEN_REPLACE_BACK_STR);
-        TokenUser tokenUser = new TokenUser(selectUser.getUsername(), permissionTitleList, saved);
+        int version = selectUser.getTokenVersion() == null ? 0 : selectUser.getTokenVersion();
+        // 签成 JWT：sub + ver + exp；access 恒定短时效，refresh 才是长期凭证
+        String ansUserToken = jwtUtil.create(selectUser.getUsername(), version);
         // 单点登录删除旧Token
         if(tokenProperties.getSsoFlag()) {
             String oldToken = redisTemplate.opsForValue().get(ZwzLoginProperties.USER_TOKEN_PRE + selectUser.getUsername());
@@ -194,14 +192,10 @@ public class SecurityUtil {
                 redisTemplate.delete(ZwzLoginProperties.HTTP_TOKEN_PRE + oldToken);
             }
         }
-        // 保存至Redis备查
-        if(saved){
-            redisTemplate.opsForValue().set(ZwzLoginProperties.USER_TOKEN_PRE + selectUser.getUsername(), ansUserToken, tokenProperties.getUserSaveLoginTokenDays(), TimeUnit.DAYS);
-            redisTemplate.opsForValue().set(ZwzLoginProperties.HTTP_TOKEN_PRE + ansUserToken, new Gson().toJson(tokenUser), tokenProperties.getUserSaveLoginTokenDays(), TimeUnit.DAYS);
-        }else{
-            redisTemplate.opsForValue().set(ZwzLoginProperties.USER_TOKEN_PRE + selectUser.getUsername(), ansUserToken, tokenProperties.getUserTokenInvalidDays(), TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set(ZwzLoginProperties.HTTP_TOKEN_PRE + ansUserToken, new Gson().toJson(tokenUser), tokenProperties.getUserTokenInvalidDays(), TimeUnit.MINUTES);
-        }
+        // 只保留正向 key（用户名 → 当前 token），供踢人下线使用；TTL 与 access 一致
+        long ttl = jwtUtil.getAccessTtlMinutes();
+        TimeUnit unit = TimeUnit.MINUTES;
+        redisTemplate.opsForValue().set(ZwzLoginProperties.USER_TOKEN_PRE + selectUser.getUsername(), ansUserToken, ttl, unit);
         return ansUserToken;
     }
 

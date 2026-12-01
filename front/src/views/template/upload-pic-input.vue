@@ -24,6 +24,7 @@ import Viewer from "viewerjs";
 import {
     uploadFile
 } from "@/api/index";
+import { ensureTokenFresh, getAuthHeaders } from "@/libs/auth";
 export default {
     name: "uploadPicInput",
     props: {
@@ -78,9 +79,7 @@ export default {
     },
     methods: {
         init() {
-            this.accessToken = {
-                accessToken: this.getStore("accessToken")
-            };
+            this.accessToken = getAuthHeaders();
         },
         viewImage() {
             let image = new Image();
@@ -112,8 +111,10 @@ export default {
                     "M."
             });
         },
-        beforeUpload() {
+        async beforeUpload() {
             this.loading = true;
+            await ensureTokenFresh();
+            this.accessToken = getAuthHeaders();
             return true;
         },
         handleSuccess(res, file) {

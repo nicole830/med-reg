@@ -2,18 +2,22 @@ package cn.zwz.basics.security.jwt;
 
 import cn.zwz.basics.log.SystemLog;
 import cn.zwz.basics.log.LogType;
+import cn.zwz.basics.security.controller.TokenController;
 import cn.zwz.basics.utils.ResponseUtil;
-import cn.zwz.basics.baseVo.TokenUser;
 import cn.zwz.basics.parameter.ZwzLoginProperties;
 import cn.hutool.core.util.StrUtil;
+import cn.zwz.data.entity.User;
+import cn.zwz.data.service.IUserService;
 import cn.zwz.data.utils.ZwzNullUtils;
-import com.google.gson.Gson;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.swagger.annotations.ApiOperation;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.authentication.SavedRequestAwareAuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
@@ -22,14 +26,18 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
  * 登录成功处理类
+ *
+ * 改造点：token 由 UUID 换为 JWT（sub + ver + exp），同时签发 refresh：
+ *   - access 走 body，放前端内存/localStorage（短时效）
+ *   - refresh 走 httpOnly Cookie（长时效、可撤销、XSS 拿不到）
  * @author 郑为中
  */
 @Slf4j
@@ -42,13 +50,21 @@ public class AuthenticationSuccessHandler extends SavedRequestAwareAuthenticatio
     @Autowired
     private StringRedisTemplate redisTemplate;
 
+    @Autowired
+    private JwtUtil jwtUtil;
+
+    @Autowired
+    private IUserService iUserService;
+
+    @Autowired
+    private RefreshTokenStore refreshTokenStore;
+
+    @Value("${jwt.cookie-secure:false}")
+    private boolean cookieSecure;
+
     private static final boolean RESPONSE_SUCCESS_FLAG = true;
 
     private static final int RESPONSE_SUCCESS_CODE = 200;
-
-    private static final String TOKEN_REPLACE_STR_FRONT = "-";
-
-    private static final String TOKEN_REPLACE_STR_BACK = "";
 
     @Override
     @ApiOperation(value = "登陆成功回调")
@@ -59,12 +75,6 @@ public class AuthenticationSuccessHandler extends SavedRequestAwareAuthenticatio
         if(!ZwzNullUtils.isNull(saveLogin) && Objects.equals(saveLogin,"true")){
             saveLoginFlag = true;
         }
-        List<String> permissionsList = new ArrayList<>();
-        List<GrantedAuthority> authorities = (List<GrantedAuthority>) ((UserDetails)ac.getPrincipal()).getAuthorities();
-        for(GrantedAuthority g : authorities){
-            permissionsList.add(g.getAuthority());
-        }
-        String token = UUID.randomUUID().toString().replace(TOKEN_REPLACE_STR_FRONT, TOKEN_REPLACE_STR_BACK);
         String username = ((UserDetails)ac.getPrincipal()).getUsername();
         // 登录成功要把失败计数和锁定标记清干净，否则历史错误会带到下一次登录
         clearLoginFail(username);
@@ -72,26 +82,37 @@ public class AuthenticationSuccessHandler extends SavedRequestAwareAuthenticatio
         if(!ZwzNullUtils.isNull(submittedAccount) && !Objects.equals(submittedAccount.trim(), username)){
             clearLoginFail(submittedAccount.trim());
         }
-        TokenUser user = new TokenUser(username, permissionsList, saveLoginFlag);
-        // 判断是否存储菜单权限
-        if(!tokenProperties.getSaveRoleFlag()){
-            user.setPermissions(null);
+        // 取用户当前 token 版本号签进 JWT：后续改密/禁用 +1，旧 token 立即失效
+        int tokenVersion = 0;
+        User dbUser = iUserService.getOne(new QueryWrapper<User>().eq("username", username), false);
+        if(dbUser != null && dbUser.getTokenVersion() != null){
+            tokenVersion = dbUser.getTokenVersion();
         }
-        // 单点登录判断
+        // 单点登录：先踢掉该用户旧的 refresh，再发新的（旧 access 会在 exp 后自然失效）
         if(tokenProperties.getSsoFlag()){
-            String oldToken = redisTemplate.opsForValue().get(ZwzLoginProperties.USER_TOKEN_PRE + username);
-            if(StrUtil.isNotBlank(oldToken)){
-                redisTemplate.delete(ZwzLoginProperties.HTTP_TOKEN_PRE + oldToken);
-            }
+            refreshTokenStore.revokeByUsername(username);
         }
-        if(saveLoginFlag){
-            redisTemplate.opsForValue().set(ZwzLoginProperties.USER_TOKEN_PRE + username, token, tokenProperties.getUserSaveLoginTokenDays(), TimeUnit.DAYS);
-            redisTemplate.opsForValue().set(ZwzLoginProperties.HTTP_TOKEN_PRE + token, new Gson().toJson(user), tokenProperties.getUserSaveLoginTokenDays(), TimeUnit.DAYS);
-        }else{
-            redisTemplate.opsForValue().set(ZwzLoginProperties.USER_TOKEN_PRE + username, token, tokenProperties.getUserTokenInvalidDays(), TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set(ZwzLoginProperties.HTTP_TOKEN_PRE + token, new Gson().toJson(user), tokenProperties.getUserTokenInvalidDays(), TimeUnit.MINUTES);
-        }
-        ResponseUtil.out(response, ResponseUtil.resultMap(RESPONSE_SUCCESS_FLAG,RESPONSE_SUCCESS_CODE,"登录成功", token));
+        // access 恒定短时效，"自动登录"只延长 refresh（否则等于发 7 天不可撤销的 JWT）
+        String accessToken = jwtUtil.create(username, tokenVersion);
+        String refreshToken = refreshTokenStore.create(username, tokenVersion, saveLoginFlag);
+        // 只保留正向 key：JWT 自带签名与过期，不再需要反向存 TokenUser
+        long ttl = jwtUtil.getAccessTtlMinutes();
+        TimeUnit unit = TimeUnit.MINUTES;
+        redisTemplate.opsForValue().set(ZwzLoginProperties.USER_TOKEN_PRE + username, accessToken, ttl, unit);
+        // refresh 走 httpOnly Cookie（浏览器），body 里也带一份供移动端/脚本使用
+        ResponseCookie cookie = ResponseCookie.from(TokenController.REFRESH_COOKIE, refreshToken)
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .path("/zwz")
+                .sameSite("Lax")
+                .maxAge(Duration.ofSeconds(refreshTokenStore.ttlSeconds(saveLoginFlag)))
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+        Map<String, Object> data = new HashMap<>(4);
+        data.put("accessToken", accessToken);
+        data.put("refreshToken", refreshToken);
+        data.put("expiresIn", jwtUtil.getExpiresInSeconds());
+        ResponseUtil.out(response, ResponseUtil.resultMap(RESPONSE_SUCCESS_FLAG, RESPONSE_SUCCESS_CODE, "登录成功", data));
     }
 
     private void clearLoginFail(String account) {

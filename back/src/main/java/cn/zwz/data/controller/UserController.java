@@ -4,6 +4,7 @@ import cn.zwz.basics.log.SystemLog;
 import cn.zwz.basics.redis.RedisTemplateHelper;
 import cn.zwz.basics.utils.*;
 import cn.zwz.basics.security.SecurityUserDetails;
+import cn.zwz.basics.security.jwt.RefreshTokenStore;
 import cn.zwz.basics.parameter.CommonConstant;
 import cn.zwz.basics.parameter.ZwzLoginProperties;
 import cn.zwz.basics.log.LogType;
@@ -17,6 +18,7 @@ import cn.zwz.data.vo.PermissionDTO;
 import cn.zwz.data.vo.RoleDTO;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
@@ -28,6 +30,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
 
 import javax.persistence.EntityManager;
@@ -82,6 +86,9 @@ public class UserController {
     @Autowired
     private StringRedisTemplate redisTemplate;
 
+    @Autowired
+    private RefreshTokenStore refreshTokenStore;
+
     private static final String REDIS_PRE_1 = "userRole::";
 
     private static final String REDIS_PRE_2 = "userRole::depIds:";
@@ -91,18 +98,59 @@ public class UserController {
     private static final String REDIS_PRE_4 = "user::";
 
     /**
-     * 作废某个用户的登录态：删掉 token 反查 key 和用户名 → token key。
-     * 改密、重置密码、禁用、删除用户时必须调用，否则旧 token 会一直有效到过期。
+     * 作废某个用户的登录态（JWT 版本）
+     *
+     * JWT 签发后服务端不再持有"token → 用户"，所以要收回必须靠服务端可比的字段：
+     * 1. token_version + 1（落库、原子自增）→ 旧 token 里的 ver 立即对不上，过滤器判 401
+     * 2. 清掉正反向 Redis key（迁移期兼容，也便于运维排查）
+     * 3. 事务提交后再失效权限缓存：类上有 @Transactional，提交前删缓存会被并发请求
+     *    用旧数据回填，导致"已禁用但仍能访问"。提交后再删一次，并延迟 1 秒补删一次。
      */
     private void invalidateUserToken(User user){
         if(user == null || ZwzNullUtils.isNull(user.getUsername())) {
             return;
+        }
+        if(!ZwzNullUtils.isNull(user.getId())) {
+            iUserService.update(new UpdateWrapper<User>()
+                    .eq("id", user.getId())
+                    .setSql("token_version = token_version + 1"));
         }
         String token = redisTemplate.opsForValue().get(ZwzLoginProperties.USER_TOKEN_PRE + user.getUsername());
         if(!ZwzNullUtils.isNull(token)) {
             redisTemplate.delete(ZwzLoginProperties.HTTP_TOKEN_PRE + token);
         }
         redisTemplate.delete(ZwzLoginProperties.USER_TOKEN_PRE + user.getUsername());
+        // refresh 一并作废，否则旧 refresh 还能换出新 access
+        refreshTokenStore.revokeByUsername(user.getUsername());
+        evictUserCacheAfterCommit(user.getUsername());
+    }
+
+    /**
+     * 事务提交后失效用户缓存，避免"提交前清理 + 并发回填"造成脏缓存（TTL 5 分钟兜底）。
+     * 延迟 1 秒再删一次，覆盖"读旧值 → 回填"的窗口（延迟双删）。
+     */
+    private void evictUserCacheAfterCommit(String username){
+        if(ZwzNullUtils.isNull(username)) {
+            return;
+        }
+        if(TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    securityUtil.evictUserCache(username);
+                    ThreadPoolUtil.getPool().execute(() -> {
+                        try {
+                            Thread.sleep(1000L);
+                            securityUtil.evictUserCache(username);
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                }
+            });
+        } else {
+            securityUtil.evictUserCache(username);
+        }
     }
 
     @SystemLog(about = "获取当前登录用户", type = LogType.DATA_CENTER,doType = "USER-02")

@@ -102,6 +102,7 @@ import {
 } from "./api.js";
 import "viewerjs/dist/viewer.css";
 import Viewer from "viewerjs";
+import { ensureTokenFresh, getAuthHeaders } from "@/libs/auth";
 var dp;
 export default {
     name: "oss-manage",
@@ -418,9 +419,7 @@ export default {
             var that = this;
             this.getDataList();
             this.getFileSettingFx();
-            this.accessToken = {
-                accessToken: this.getStore("accessToken")
-            };
+            this.accessToken = getAuthHeaders();
         },
         getFileSettingFx() {
             var that = this;
@@ -554,7 +553,9 @@ export default {
             this.searchForm.endDate = "";
             this.getDataList();
         },
-        beforeUpload() {
+        async beforeUpload() {
+            await ensureTokenFresh();
+            this.accessToken = getAuthHeaders();
             return true;
         },
         handleMaxSize(file) {

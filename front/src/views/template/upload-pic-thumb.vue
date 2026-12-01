@@ -28,6 +28,7 @@ import Viewer from "viewerjs";
 import {
     uploadFile
 } from "@/api/index";
+import { ensureTokenFresh, getAuthHeaders } from "@/libs/auth";
 import vuedraggable from "vuedraggable";
 export default {
     name: "uploadPicThumb",
@@ -93,9 +94,7 @@ export default {
         },
         init() {
             this.setData(this.value, true);
-            this.accessToken = {
-                accessToken: this.getStore("accessToken")
-            };
+            this.accessToken = getAuthHeaders();
         },
         handleView(v, i) {
             let image = new Image();
@@ -150,11 +149,13 @@ export default {
                     "M."
             });
         },
-        handleBeforeUpload() {
+        async handleBeforeUpload() {
             if (this.multiple && this.uploadList.length >= this.limit) {
                 this.$Message.warning("最多只能上传" + this.limit + "张图片");
                 return false;
             }
+            await ensureTokenFresh();
+            this.accessToken = getAuthHeaders();
             return true;
         },
         returnValue() {
