@@ -9,3 +9,7 @@
 /package-lock.json
 /back/regression-before.txt
 /back/regression-after.txt
+/back/jwt-refresh-*.txt
+/back/regression-jwt-*.txt
+/db/backup
+
