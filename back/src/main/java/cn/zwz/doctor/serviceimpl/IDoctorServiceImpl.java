@@ -5,7 +5,6 @@ import cn.zwz.doctor.entity.Doctor;
 import cn.zwz.doctor.service.IDoctorService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 
 /**
@@ -13,7 +12,6 @@ import org.springframework.transaction.annotation.Transactional;
  * @author 郑为中
  */
 @Service
-@Transactional
 public class IDoctorServiceImpl extends ServiceImpl<DoctorMapper, Doctor> implements IDoctorService {
 
 }

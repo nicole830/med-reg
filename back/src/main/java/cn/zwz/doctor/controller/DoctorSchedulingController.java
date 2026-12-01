@@ -17,12 +17,9 @@ import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -34,7 +31,6 @@ import java.util.concurrent.TimeUnit;
 @RestController
 @Api(tags = "医生排班管理")
 @RequestMapping("/zwz/doctorScheduling")
-@Transactional
 public class DoctorSchedulingController {
 
     /** 放号防连点标记前缀：同一医生 + 日期 + 时段在窗口期内只接受一次放号 */
@@ -54,7 +50,7 @@ public class DoctorSchedulingController {
 
     @RequestMapping(value = "/addNumber", method = RequestMethod.POST)
     @ApiOperation(value = "医生放号")
-    public Result<Object> addNumber(@RequestParam String doctorId,@RequestParam String date,@RequestParam int step,@RequestParam int number){
+    public Result<Object> addNumber(@RequestParam String doctorId, @RequestParam String date, @RequestParam int step, @RequestParam int number){
         Doctor doctor = iDoctorService.getById(doctorId);
         if(doctor == null) {
             return ResultUtil.error("医生不存在");
@@ -71,8 +67,9 @@ public class DoctorSchedulingController {
         if(step < 0 || step > 1) {
             return ResultUtil.error("时段只能是 0（上午）或 1（下午）");
         }
-        // 防连点：同一医生/日期/时段在窗口期内只接受一次请求，重复点击的第二次直接拒绝
-        // Redis 不可用时降级放行，交给数据库唯一索引 uk_doc_date_step_num 兜底
+        // 防连点：同一医生/日期/时段在窗口期内只接受一次请求，重复点击的第二次直接拒绝。
+        // 该 Redis 操作放在 Service 事务之外，避免 Redis 网络往返拖长数据库事务。
+        // Redis 不可用时降级放行，交给数据库唯一索引 uk_doc_date_step_num 兜底。
         String dedupeKey = ADD_NUMBER_DEDUPE_PRE + doctorId + ":" + date + ":" + step;
         boolean dedupeMarked = false;
         try {
@@ -85,45 +82,16 @@ public class DoctorSchedulingController {
         } catch (Exception e) {
             log.warn("放号防连点标记写入失败，本次降级为仅依赖唯一索引：{}", e.getMessage());
         }
-        // 幂等：接着该医生/日期/时段已有最大号往后放，重复点击不会生成重复号
-        QueryWrapper<DoctorScheduling> maxQw = new QueryWrapper<>();
-        maxQw.select("COALESCE(MAX(CAST(number AS UNSIGNED)), 0) AS number");
-        maxQw.eq("doctor_id", doctorId);
-        maxQw.eq("date", date);
-        maxQw.eq("step", String.valueOf(step));
-        DoctorScheduling maxRow = iDoctorSchedulingService.getOne(maxQw);
-        int start = 1;
-        if(maxRow != null && !ZwzNullUtils.isNull(maxRow.getNumber())) {
-            try {
-                start = Integer.parseInt(maxRow.getNumber()) + 1;
-            } catch (NumberFormatException e) {
-                clearDedupeMark(dedupeKey, dedupeMarked);
-                return ResultUtil.error("已有号源编号异常，无法继续放号");
-            }
-        }
-        List<DoctorScheduling> batch = new ArrayList<>();
-        for(int i = 0; i < number; i ++) {
-            DoctorScheduling ds = new DoctorScheduling();
-            ds.setDoctorId(doctor.getId());
-            ds.setDoctorName(doctor.getDoctorName());
-            ds.setNumber((start + i) + "");
-            ds.setStep(step + "");
-            ds.setDate(date);
-            ds.setOrderFlag(0);
-            batch.add(ds);
-        }
-        // 批量插入，避免 for 循环一条一条写库
         try {
-            iDoctorSchedulingService.saveBatch(batch);
-        } catch (DataIntegrityViolationException e) {
-            // 并发下两个请求算出了同一段号：唯一索引拦下后给出放号场景专属提示（DuplicateKeyException 是它的子类）
+            String msg = iDoctorSchedulingService.addNumberBatch(doctor, date, step, number);
+            return ResultUtil.success(msg);
+        } catch (ZwzException e) {
             clearDedupeMark(dedupeKey, dedupeMarked);
-            throw new ZwzException("该医生该时段号源正在被放号，请稍后重试");
+            throw e;
         } catch (RuntimeException e) {
             clearDedupeMark(dedupeKey, dedupeMarked);
             throw e;
         }
-        return ResultUtil.success("放号成功，本次号源 " + start + " - " + (start + number - 1));
     }
 
     /**
@@ -148,7 +116,7 @@ public class DoctorSchedulingController {
 
     @RequestMapping(value = "/getByPage", method = RequestMethod.GET)
     @ApiOperation(value = "查询医生排班")
-    public Result<IPage<DoctorScheduling>> getByPage(@ModelAttribute DoctorScheduling scheduling,@ModelAttribute PageVo page){
+    public Result<IPage<DoctorScheduling>> getByPage(@ModelAttribute DoctorScheduling scheduling, @ModelAttribute PageVo page){
         QueryWrapper<DoctorScheduling> qw = new QueryWrapper<>();
         if(!ZwzNullUtils.isNull(scheduling.getDoctorId())) {
             qw.eq("doctor_id",scheduling.getDoctorId());
