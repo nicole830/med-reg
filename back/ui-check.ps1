@@ -19,7 +19,7 @@ $Mysql = 'C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe'
 $Redis = 'redis-hospital'
 
 function DoSql([string] $q) {
-    $raw = & $Mysql -uroot -p1234567890 -D order -N -B -e $q 2>$null
+    $raw = & $Mysql -uroot -p1234567890 -D med_reg -N -B -e $q 2>$null
     return (($raw | Out-String).Trim() -split "`r?`n")[-1]
 }
 

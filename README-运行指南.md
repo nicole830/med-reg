@@ -14,7 +14,7 @@ med-reg/
 │  ├─ vue.config.js       端口 8080，/zwz 代理到 8081
 │  └─ src
 ├─ image/                 原 README 用图
-├─ order220912.sql        MySQL 初始化脚本（含表结构与演示数据）
+├─ db/med_reg.sql        数据库全量脚本（结构 + 全部数据，全项目唯一的 SQL）
 └─ README.md              原项目说明
 ```
 
@@ -24,7 +24,7 @@ med-reg/
 | --- | --- | --- |
 | 后端 | Spring Boot 2.7.18 + MyBatis-Plus 3.5.2 | 端口 **8081**，接口前缀 `/zwz` |
 | 前端 | Vue 2.6.14 + View UI 4.7.0 | dev 端口 **8080**，被占用时自动顺延 |
-| 数据库 | MySQL 8.0（库名 `order`） | 默认 `127.0.0.1:3306` |
+| 数据库 | MySQL 8.0（库名 `med_reg`） | 默认 `127.0.0.1:3306` |
 | 缓存 | Redis（db 1） | 默认 `127.0.0.1:6379`，存验证码、refresh（`ZWZ_REFRESH:*`）、用户与权限缓存（5 分钟）；2026-11-27 起改用 db1，与其它项目隔离 |
 | 鉴权 | Spring Security + JWT（jjwt 0.11.5） | access 15 分钟无状态验签，refresh 可撤销，详见第 10 节 |
 
@@ -39,27 +39,29 @@ med-reg/
 
 ### 4.1 数据库
 
-确认库和表已存在：
+只有一个脚本 `db/med_reg.sql`，一条命令建库、建表、灌数据（19 张表，含菜单、角色、字典、设置和整套测试业务数据）：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < db/med_reg.sql
+```
+
+> ⚠️ 脚本开头是 `DROP DATABASE IF EXISTS med_reg`，**会先删掉同名库再重建**；库里已有自己的数据时先备份。
+
+导入后自检：
 
 ```sql
-SHOW TABLES FROM `order`;
+SHOW TABLES FROM `med_reg`;                          -- 应为 19 行
+SELECT COUNT(*) FROM `med_reg`.a_hospital_order;     -- 应为 60
 ```
 
-库为空时才需要导入：
+三条唯一索引（`uk_doc_date_step_num` 放号防重、`uk_active_slot` 号源占位、`uk_pay_order` 一单一流水）和 `a_user.token_version` 列都已经在脚本里，不需要再单独跑补丁脚本。缺了唯一索引，并发放号会出现重号、同一挂号单能写入多条流水。
+
+跑单元测试另需一个 `med_reg_test` 库，结构与主库相同：
 
 ```bash
-mysql -uroot -p --default-character-set=utf8mb4 < order220912.sql
+mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS med_reg_test DEFAULT CHARACTER SET utf8mb4"
+mysqldump -uroot -p --default-character-set=utf8mb4 med_reg | mysql -uroot -p --default-character-set=utf8mb4 -D med_reg_test
 ```
-
-> ⚠️ `order220912.sql` 前几行是 `DROP DATABASE IF EXISTS order`，执行前先备份现有数据，已有数据时不要重复导入。
-
-导入（或已有库升级）后必须执行一次约束补建脚本：
-
-```bash
-mysql -uroot -p --default-character-set=utf8mb4 -D order < db/001_init_constraints.sql
-```
-
-脚本可重复执行，已存在的索引会自动跳过；结尾会打印自检结果，应能看到 `uk_doc_date_step_num`（放号防重）与 `uk_pay_order`（一单一流水）两行。缺了这两条唯一索引，并发放号会出现重号、同一挂号单能写入多条流水。
 
 ### 4.2 Redis
 
@@ -238,7 +240,7 @@ $env:JAVA_TOOL_OPTIONS="-Dfile.encoding=UTF-8"
 | 有效期 | access **恒 15 分钟**（`jwt.access-ttl-minutes`）；refresh 24 小时，勾选"自动登录"延长到 7 天——**只延长 refresh，不延长 access**（否则勾一下就变成 7 天不可撤销的 JWT，refresh 机制失去意义） |
 | 刷新与轮换 | `POST /zwz/token/refresh`，每次刷新都换新 refresh（旧的立即作废），并保留 **10 秒宽限** `ZWZ_REFRESH_GRACE:*`，避免多标签页并发刷新互相踢下线 |
 | 登出 | `POST /zwz/token/logout`，删 refresh 并清 Cookie；access 在剩余 exp 内仍有效（口径见改造方案第 3.3 节） |
-| 即时失效 | 改密 / 重置密码 / 禁用 / 删除 → `a_user.token_version + 1`（`db/002_token_version.sql`），旧 access 立即 401；同时删 refresh 并**事务提交后**失效用户缓存（延迟 1 秒补删） |
+| 即时失效 | 改密 / 重置密码 / 禁用 / 删除 → `a_user.token_version + 1`（列已包含在 `db/med_reg.sql` 中），旧 access 立即 401；同时删 refresh 并**事务提交后**失效用户缓存（延迟 1 秒补删） |
 | 密钥 | `jwt.secret` 走环境变量 `JWT_SECRET`，长度必须 ≥32 字节，禁止提交真实密钥；生产建议 RS256 |
 | 迁移 | 旧 UUID token 一律失效（不是 JWT），升级后需重新登录一次 |
 | 配套脚本 | `back/jwt-smoke.ps1`（签发/验签/篡改/旧 token）、`back/jwt-version-test.ps1`（版本号失效）、`back/jwt-refresh-test.ps1`（刷新/轮换/宽限/登出，10 项） |
