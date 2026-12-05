@@ -115,6 +115,9 @@ public class IHospitalOrderServiceImpl extends ServiceImpl<HospitalOrderMapper, 
     @Transactional(rollbackFor = Exception.class)
     public void cancel(String orderId, User user) {
         // 锁住订单行，避免“付款”和“取消”并发时漏写退款流水
+        //证据在 `.eq("id", orderId)`：它按 `id` 字段查，而 `id` 是 `HospitalOrder` 继承自 `ZwzBaseEntity` 的**主键**，也就是这张挂号单的 "订单号"。
+        //
+        //`pay()` 里同理：`getById(orderId)` 也说明参数传的是主键 id。
         HospitalOrder ho = getOne(new QueryWrapper<HospitalOrder>()
                 .eq("id", orderId).last("FOR UPDATE"));
         if (ho == null) {
